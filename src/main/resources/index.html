@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connect Four</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: linear-gradient(135deg, #0a0a1a 0%, #1a1a3e 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+    }
+
+    #root {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 100vh;
+    }
+
+    /* ── Game container ── */
+    .game-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      padding: 24px 16px;
+      width: 100%;
+    }
+
+    .game-title {
+      font-size: clamp(1.4rem, 5vw, 2.2rem);
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      background: linear-gradient(90deg, #e74c3c, #f39c12, #3498db);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    /* ── Status bar ── */
+    .status-bar {
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(1rem, 3vw, 1.3rem);
+      font-weight: 600;
+    }
+
+    .status-text {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .player-dot {
+      display: inline-block;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .player-dot.p1 { background: radial-gradient(circle at 35% 30%, #ff8a8a, #c0392b 70%); box-shadow: 0 2px 8px rgba(192,57,43,0.6); }
+    .player-dot.p2 { background: radial-gradient(circle at 35% 30%, #fffde7, #f1c40f 70%); box-shadow: 0 2px 8px rgba(241,196,15,0.6); }
+
+    @keyframes fadeInScale {
+      from { opacity: 0; transform: scale(0.8); }
+      to   { opacity: 1; transform: scale(1); }
+    }
+    .win-message  { animation: fadeInScale 0.35s ease; }
+    .draw-message { animation: fadeInScale 0.35s ease; color: #aaa; }
+
+    /* ── Board ── */
+    .board-scroll { overflow-x: auto; max-width: 100%; padding: 4px; }
+
+    .board {
+      --cell-size: 60px;
+      --gap: 6px;
+      display: flex;
+      flex-direction: row;
+      gap: var(--gap);
+      background: #1a3a7b;
+      padding: 14px;
+      border-radius: 14px;
+      box-shadow:
+        0 12px 40px rgba(0,0,0,0.6),
+        inset 0 2px 6px rgba(255,255,255,0.08);
+      width: max-content;
+    }
+
+    .column {
+      position: relative;   /* anchor for the absolute falling-overlay */
+      display: flex;
+      flex-direction: column;
+      gap: var(--gap);
+      border-radius: 8px;
+      padding: 4px;
+      transition: background 0.15s;
+    }
+
+    .column-active { cursor: pointer; }
+    .column-active:hover { background: rgba(255,255,255,0.09); }
+
+    .col-indicator {
+      height: 6px;
+      border-radius: 3px;
+      background: transparent;
+      transition: background 0.15s;
+    }
+    .column-active:hover .col-indicator { background: rgba(255,255,255,0.45); }
+
+    .cell {
+      width: var(--cell-size);
+      height: var(--cell-size);
+      border-radius: 50%;
+      background: #0d2a5e;
+      box-shadow:
+        inset 0 4px 14px rgba(0,0,0,0.65),
+        inset 0 -2px 4px rgba(255,255,255,0.04);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* ── Pieces ── */
+    .piece {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+    }
+
+    .piece-one {
+      background: radial-gradient(circle at 35% 30%, #ff8a8a, #c0392b 70%);
+      box-shadow: 0 3px 10px rgba(192,57,43,0.55);
+    }
+
+    .piece-two {
+      background: radial-gradient(circle at 35% 30%, #fffde7, #f1c40f 70%);
+      box-shadow: 0 3px 10px rgba(241,196,15,0.55);
+    }
+
+    @keyframes pulse-win {
+      from { filter: brightness(1);   box-shadow: 0 0 8px  3px rgba(255,255,255,0.35); }
+      to   { filter: brightness(1.5); box-shadow: 0 0 22px 9px rgba(255,255,255,0.85); }
+    }
+    .piece-winner {
+      animation: pulse-win 0.65s ease-in-out infinite alternate;
+    }
+
+    /*
+     * Falling overlay — lives outside every .cell so it isn't clipped.
+     * Positioned at the top of the first cell (padding 4px + indicator 6px + gap).
+     * Travels downward by  --fall-rows × (cell-size + gap)  then fades out.
+     * --fall-rows and --fall-dur are set inline on the parent .column by Kotlin.
+     */
+    .falling-overlay {
+      position: absolute;
+      top: calc(4px + 6px + var(--gap));   /* aligns with top of row 0 */
+      left: 4px;                            /* matches column padding */
+      width: var(--cell-size);
+      height: var(--cell-size);
+      border-radius: 50%;
+      z-index: 5;
+      pointer-events: none;
+
+      /* ── GPU compositing hints ───────────────────────────────────────────
+         will-change promotes the element to its own compositor layer before
+         the animation starts, avoiding an expensive promotion mid-flight.
+         backface-visibility: hidden forces the same on older / WebKit engines.
+         Both are safe to combine; together they eliminate layout-reflow costs
+         on mobile where a layer promotion mid-animation causes visible jank. */
+      will-change: transform, opacity;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+
+      /* animation-name is set via inline style (alternates between fall-col-a /
+         fall-col-b) so the browser always detects a name change and restarts the
+         animation when pieces are dropped consecutively in the same column. */
+      animation-duration: var(--fall-dur, 0.5s);
+      animation-timing-function: cubic-bezier(0.4, 0, 0.85, 1); /* gravity ease-in */
+      animation-fill-mode: forwards;
+    }
+
+    /* Two identical keyframes — Kotlin alternates between them on each drop so
+       the browser always sees an animation-name change and restarts cleanly.
+       translateZ(0) is included in every keyframe so the element stays in a 3-D
+       rendering context (and therefore on the GPU layer) for the full duration,
+       even on older engines that ignore will-change. */
+    @keyframes fall-col-a {
+      0%   { transform: translateY(0) translateZ(0);
+             opacity: 1; }
+      85%  { transform: translateY(calc(var(--fall-rows) * (var(--cell-size) + var(--gap)))) translateZ(0);
+             opacity: 1; }
+      100% { transform: translateY(calc(var(--fall-rows) * (var(--cell-size) + var(--gap)))) translateZ(0);
+             opacity: 0; }
+    }
+    @keyframes fall-col-b {
+      0%   { transform: translateY(0) translateZ(0);
+             opacity: 1; }
+      85%  { transform: translateY(calc(var(--fall-rows) * (var(--cell-size) + var(--gap)))) translateZ(0);
+             opacity: 1; }
+      100% { transform: translateY(calc(var(--fall-rows) * (var(--cell-size) + var(--gap)))) translateZ(0);
+             opacity: 0; }
+    }
+
+    /* Real piece is invisible while the overlay is in flight.
+       animation-delay matches --fall-dur so it appears the instant the overlay fades. */
+    .piece-hidden {
+      opacity: 0;
+      animation-name: piece-show;
+      animation-duration: 0.01s;
+      animation-timing-function: linear;
+      animation-delay: var(--fall-dur, 9999s);
+      animation-fill-mode: forwards;
+    }
+    @keyframes piece-show { to { opacity: 1; } }
+
+    /* ── Controls ── */
+    .controls {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .btn {
+      padding: 10px 26px;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.12s, background 0.12s;
+      letter-spacing: 0.02em;
+    }
+    .btn:hover  { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,0.35); }
+    .btn:active { transform: translateY(0); }
+
+    .btn-primary   { background: #2980b9; color: #fff; }
+    .btn-primary:hover   { background: #3498db; }
+    .btn-secondary { background: #4a4a6a; color: #ddd; }
+    .btn-secondary:hover { background: #5a5a7a; }
+
+    /* ── Config screen ── */
+    .config-overlay {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .config-panel {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 18px;
+      padding: 40px 36px;
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      backdrop-filter: blur(8px);
+    }
+
+    .config-panel h2 {
+      text-align: center;
+      font-size: 1.7rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+
+    .config-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .config-label {
+      font-size: 0.95rem;
+      color: #ccc;
+      flex: 1;
+    }
+
+    .config-input {
+      width: 86px;
+      padding: 8px 12px;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 8px;
+      background: rgba(255,255,255,0.1);
+      color: #fff;
+      font-size: 1rem;
+      text-align: center;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .config-input:focus { border-color: rgba(52,152,219,0.8); }
+
+    .config-hint {
+      font-size: 0.78rem;
+      color: #888;
+      text-align: center;
+      margin-top: -8px;
+    }
+
+    .config-buttons {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      margin-top: 4px;
+    }
+
+    /* ── Responsive tweaks ── */
+    @media (max-width: 480px) {
+      .board { padding: 10px; gap: 4px; }
+      .column { gap: 4px; padding: 2px; }
+      .btn { padding: 9px 18px; font-size: 0.88rem; }
+    }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script src="compose-multiplatform-html-library-template.js"></script>
+</body>
+</html>
